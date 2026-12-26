@@ -688,16 +688,12 @@ PRE(sys_unmount)
 // SYS_geteuid 25
 // generic
 
-// SYS_ptrace  26
-// int ptrace(int request, pid_t pid, caddr_t addr, int data);
-PRE(sys_ptrace)
+static void do_ptrace_PRE(const char* function, ThreadId tid,
+                          int request, Addr addr, int data)
 {
    struct vki_ptrace_io_desc *io_desc;
-   PRINT("sys_ptrace ( %" FMT_REGWORD "u, %" FMT_REGWORD "u, 0x%" FMT_REGWORD "x, %" FMT_REGWORD "u)", ARG1, ARG2, ARG3, ARG4);
 
-   PRE_REG_READ4(int, "ptrace", int, request, pid_t, pid, caddr_t, addr, int, data);
-
-   switch (ARG1) {
+   switch (request) {
    case VKI_PTRACE_TRACEME:
    case VKI_PTRACE_READ_I:
    case VKI_PTRACE_READ_D:
@@ -706,17 +702,19 @@ PRE(sys_ptrace)
       break;
 
    case VKI_PTRACE_IO:
-      PRE_MEM_READ("ptrace", ARG3, sizeof(struct vki_ptrace_io_desc));
-      io_desc = (struct vki_ptrace_io_desc *)ARG3;
-      switch (io_desc->piod_op) {
-      case VKI_PIOD_READ_D:
-      case VKI_PIOD_READ_I:
-         PRE_MEM_WRITE( "ptrace", (UWord)io_desc->piod_addr, io_desc->piod_len);
-         break;
-      case VKI_PIOD_WRITE_D:
-      case VKI_PIOD_WRITE_I:
-         PRE_MEM_READ( "ptrace", (UWord)io_desc->piod_addr, io_desc->piod_len);
-         break;
+      PRE_MEM_READ(function, addr, sizeof(struct vki_ptrace_io_desc));
+      io_desc = (struct vki_ptrace_io_desc *)addr;
+      if (io_desc && ML_(safe_to_deref)(io_desc, sizeof(*io_desc))) {
+         switch (io_desc->piod_op) {
+         case VKI_PIOD_READ_D:
+         case VKI_PIOD_READ_I:
+            PRE_MEM_WRITE(function, (UWord)io_desc->piod_addr, io_desc->piod_len);
+            break;
+         case VKI_PIOD_WRITE_D:
+         case VKI_PIOD_WRITE_I:
+            PRE_MEM_READ(function, (UWord)io_desc->piod_addr, io_desc->piod_len);
+            break;
+         }
       }
       break;
 
@@ -728,38 +726,38 @@ PRE(sys_ptrace)
       break;
 
    case VKI_PTRACE_GETREGS:
-      PRE_MEM_WRITE("ptrace", ARG3, sizeof(struct vki_user_regs_struct));
+      PRE_MEM_WRITE(function, addr, sizeof(struct vki_user_regs_struct));
       break;
 
    case VKI_PTRACE_SETREGS:
-      PRE_MEM_READ("ptrace", ARG3, sizeof(struct vki_user_regs_struct));
+      PRE_MEM_READ(function, addr, sizeof(struct vki_user_regs_struct));
       break;
 
    case VKI_PTRACE_GETFPREGS:
-      PRE_MEM_WRITE("ptrace", ARG3, sizeof(struct vki_fpreg));
+      PRE_MEM_WRITE(function, addr, sizeof(struct vki_fpreg));
       break;
 
    case VKI_PTRACE_SETFPREGS:
-      PRE_MEM_READ("ptrace", ARG3, sizeof(struct vki_fpreg));
+      PRE_MEM_READ(function, addr, sizeof(struct vki_fpreg));
       break;
 
    case VKI_PTRACE_GETDBREGS:
-      PRE_MEM_WRITE("ptrace", ARG3, sizeof(struct vki_dbreg));
+      PRE_MEM_WRITE(function, addr, sizeof(struct vki_dbreg));
       break;
 
    case VKI_PTRACE_SETDBREGS:
-      PRE_MEM_READ("ptrace", ARG3, sizeof(struct vki_dbreg));
+      PRE_MEM_READ(function, addr, sizeof(struct vki_dbreg));
       break;
 
    case VKI_PTRACE_LWPINFO:
-      PRE_MEM_WRITE("ptrace", ARG3, sizeof(struct vki_ptrace_lwpinfo));
+      PRE_MEM_WRITE(function, addr, sizeof(struct vki_ptrace_lwpinfo));
       break;
 
    case VKI_PTRACE_GETNUMLWPS:
       break;
 
    case VKI_PTRACE_GETLWPLIST:
-      PRE_MEM_WRITE( "ptrace", ARG3, sizeof(vki_lwpid_t) * ARG4);
+      PRE_MEM_WRITE(function, addr, sizeof(vki_lwpid_t) * data);
       break;
 
    case VKI_PTRACE_SETSTEP:
@@ -772,16 +770,17 @@ PRE(sys_ptrace)
    case VKI_PTRACE_VM_TIMESTAMP:
       break;
    case VKI_PTRACE_VM_ENTRY:
-      PRE_MEM_WRITE( "ptrace", ARG3, sizeof(struct vki_ptrace_vm_entry));
+      PRE_MEM_WRITE(function, addr, sizeof(struct vki_ptrace_vm_entry));
       break;
    }
 }
 
-POST(sys_ptrace)
+static void do_ptrace_POST(UWord res, ThreadId tid,
+                           int request, Addr addr)
 {
    struct vki_ptrace_io_desc *io_desc;
 
-   switch (ARG1) {
+   switch (request) {
    case VKI_PTRACE_TRACEME:
    case VKI_PTRACE_READ_I:
    case VKI_PTRACE_READ_D:
@@ -790,11 +789,11 @@ POST(sys_ptrace)
       break;
 
    case VKI_PTRACE_IO:
-      io_desc = (struct vki_ptrace_io_desc *)ARG3;
+      io_desc = (struct vki_ptrace_io_desc *)addr;
       switch (io_desc->piod_op) {
       case VKI_PIOD_READ_D:
       case VKI_PIOD_READ_I:
-         if ((Word)RES != -1) {
+         if ((Word)res != -1) {
             POST_MEM_WRITE((UWord)io_desc->piod_addr, io_desc->piod_len);
          }
          break;
@@ -812,8 +811,8 @@ POST(sys_ptrace)
       break;
 
    case VKI_PTRACE_GETREGS:
-      if ((Word)RES != -1) {
-         POST_MEM_WRITE(ARG3, sizeof(struct vki_user_regs_struct));
+      if ((Word)res != -1) {
+         POST_MEM_WRITE(addr, sizeof(struct vki_user_regs_struct));
       }
       break;
 
@@ -821,8 +820,8 @@ POST(sys_ptrace)
       break;
 
    case VKI_PTRACE_GETFPREGS:
-      if ((Word)RES != -1) {
-         POST_MEM_WRITE(ARG3, sizeof(struct vki_fpreg));
+      if ((Word)res != -1) {
+         POST_MEM_WRITE(addr, sizeof(struct vki_fpreg));
       }
       break;
 
@@ -830,8 +829,8 @@ POST(sys_ptrace)
       break;
 
    case VKI_PTRACE_GETDBREGS:
-      if ((Word)RES != -1) {
-         POST_MEM_WRITE(ARG3, sizeof(struct vki_dbreg));
+      if ((Word)res != -1) {
+         POST_MEM_WRITE(addr, sizeof(struct vki_dbreg));
       }
       break;
 
@@ -839,8 +838,8 @@ POST(sys_ptrace)
       break;
 
    case VKI_PTRACE_LWPINFO:
-      if ((Word)RES != -1) {
-         POST_MEM_WRITE(ARG3, sizeof(struct vki_ptrace_lwpinfo));
+      if ((Word)res != -1) {
+         POST_MEM_WRITE(addr, sizeof(struct vki_ptrace_lwpinfo));
       }
       break;
 
@@ -848,8 +847,8 @@ POST(sys_ptrace)
       break;
 
    case VKI_PTRACE_GETLWPLIST:
-      if ((Word)RES != -1) {
-         POST_MEM_WRITE(ARG3, sizeof(vki_lwpid_t) * RES);
+      if ((Word)res != -1) {
+         POST_MEM_WRITE(addr, sizeof(vki_lwpid_t) * res);
       }
       break;
 
@@ -864,11 +863,26 @@ POST(sys_ptrace)
       break;
 
    case VKI_PTRACE_VM_ENTRY:
-      if ((Word)RES != -1) {
-         POST_MEM_WRITE(ARG3, sizeof(struct vki_ptrace_vm_entry));
+      if ((Word)res != -1) {
+         POST_MEM_WRITE(addr, sizeof(struct vki_ptrace_vm_entry));
       }
       break;
    }
+}
+
+// SYS_ptrace  26
+// int ptrace(int request, pid_t pid, caddr_t addr, int data);
+PRE(sys_ptrace)
+{
+   PRINT("sys_ptrace ( %" FMT_REGWORD "u, %" FMT_REGWORD "u, 0x%" FMT_REGWORD "x, %" FMT_REGWORD "u)", ARG1, ARG2, ARG3, ARG4);
+   PRE_REG_READ4(int, "ptrace", int, request, pid_t, pid, caddr_t, addr, int, data);
+
+   do_ptrace_PRE("ptrace", tid, ARG1, ARG3, ARG4);
+}
+
+POST(sys_ptrace)
+{
+   do_ptrace_POST(RES, tid, ARG1, ARG3);
 }
 
 // SYS_recvmsg 27
